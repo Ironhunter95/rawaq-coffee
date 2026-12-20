@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>رواق · RAWAQ</title>
+<meta name="theme-color" content="#F9E07B">
+<style>
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{background:#F9E07B;color:#DE5B38;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;display:grid;place-items:center;padding:24px}
+  .box{width:min(380px,100%);text-align:center}
+  .lock{width:64px;height:64px;margin:0 auto 18px;border-radius:50%;background:#1F1A17;display:grid;place-items:center}
+  .lock svg{width:30px;height:30px;fill:none;stroke:#F9E07B;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+  h1{font-size:44px;line-height:1;margin:0 0 4px;font-weight:900}
+  .en{font-weight:800;letter-spacing:.25em;font-size:13px;color:#1F1A17}
+  p{color:#1F1A17;font-size:15px;margin:22px 0 14px}
+  form{display:grid;gap:10px}
+  input{font:inherit;font-size:17px;padding:14px 16px;border:3px solid #1F1A17;border-radius:16px;background:#fff;color:#1F1A17;text-align:center;direction:ltr}
+  button{font:inherit;font-weight:800;font-size:16px;height:52px;border:0;border-radius:99px;background:#1F1A17;color:#F9E07B;cursor:pointer}
+  button[disabled]{opacity:.6;cursor:wait}
+  .err{min-height:22px;font-weight:700;font-size:14px;color:#B3261E}
+</style>
+</head>
+<body>
+<main class="box">
+  <div class="lock"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
+  <h1>رواق</h1>
+  <div class="en">RAWAQ</div>
+  <p>الموقع ده خاص. ادخل كلمة السر.<br>This preview is private. Enter the password.</p>
+  <form id="f" autocomplete="on">
+    <input id="pw" type="password" autocomplete="current-password" placeholder="••••••••" aria-label="Password" required autofocus>
+    <button id="go">ادخل · Enter</button>
+    <div class="err" id="err" role="alert"></div>
+  </form>
+</main>
+<script>
+const GATE = /*GATE*/{"salt":"7o/AIw4gJ+LDZGM0ocVWZw==","iter":600000}/*END*/;
+const $ = (id) => document.getElementById(id);
+const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+function idb() { return new Promise((res, rej) => { const r = indexedDB.open('rawaq-gate', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function idbPut(v) { const db = await idb(); return new Promise((res, rej) => { const t = db.transaction('k', 'readwrite'); v ? t.objectStore('k').put(v, 'key') : t.objectStore('k').delete('key'); t.oncomplete = res; t.onerror = () => rej(t.error); }); }
+async function idbHas() { const db = await idb(); return new Promise((res) => { const t = db.transaction('k').objectStore('k').get('key'); t.onsuccess = () => res(!!t.result); t.onerror = () => res(false); }); }
+
+async function deriveKey(pw) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(GATE.salt), iterations: GATE.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+}
+async function check(key) {
+  const buf = await (await fetch('enc/m.bin', { cache: 'no-cache' })).arrayBuffer();
+  await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(buf, 0, 12) }, key, new Uint8Array(buf, 12)); // throws if wrong
+}
+async function ready() {
+  const reg = await navigator.serviceWorker.register('sw.js', { scope: './' });
+  await navigator.serviceWorker.ready;
+  if (!navigator.serviceWorker.controller) await new Promise((r) => { navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }); setTimeout(r, 1500); });
+  return reg;
+}
+const enter = () => location.replace('site/' + location.search);
+
+(async () => {
+  if (!('serviceWorker' in navigator) || !crypto.subtle) { $('err').textContent = 'افتح الموقع في متصفح حديث · Please use an up-to-date browser'; $('go').disabled = true; return; }
+  if (location.hash === '#lock') { await idbPut(null); if (navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage('lock'); history.replaceState(null, '', location.pathname); }
+  else if (await idbHas()) { await ready(); enter(); }
+})();
+
+$('f').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('err').textContent = ''; $('go').disabled = true;
+  try {
+    const key = await deriveKey($('pw').value);
+    try { await check(key); } catch { throw new Error('bad'); }
+    await idbPut(key);
+    await ready(); enter();
+  } catch (err) {
+    $('err').textContent = err.message === 'bad' ? 'كلمة السر غلط · Wrong password' : 'حصل خطأ، جرّب تاني · Something went wrong, try again';
+    $('go').disabled = false; $('pw').select();
+  }
+});
+</script>
+</body>
+</html>
